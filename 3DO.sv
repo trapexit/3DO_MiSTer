@@ -653,6 +653,8 @@ module emu
 	
 	wire        dbg_spron, dbg_vcurr_stb;	//debug overlay (debug_info.sv)
 	wire [23:0] dbg_wbase, dbg_vcurr;
+	wire [21:0] dbg_src_cnt, dbg_init_cnt, dbg_calc_cnt, dbg_wait_cnt2, dbg_total_cnt;	//instrument: SE phase counters
+	wire        dbg_cnt_stb;	//instrument: DrawCels-end latch strobe
 	P3DO p3do
 	(
 		.RST_N(~reset),
@@ -751,7 +753,13 @@ module emu
 		.DBG_SPRON(dbg_spron),
 		.DBG_WBASE(dbg_wbase),
 		.DBG_VCURR(dbg_vcurr),
-		.DBG_VCURR_STB(dbg_vcurr_stb)
+		.DBG_VCURR_STB(dbg_vcurr_stb),
+		.DBG_SRC_CNT(dbg_src_cnt),
+		.DBG_INIT_CNT(dbg_init_cnt),
+		.DBG_CALC_CNT(dbg_calc_cnt),
+		.DBG_WAIT_CNT2(dbg_wait_cnt2),
+		.DBG_TOTAL_CNT(dbg_total_cnt),
+		.DBG_CNT_STB(dbg_cnt_stb)
 	);
 	
 	P3DO_CDROM cdrom
@@ -1486,7 +1494,13 @@ module emu
 		.BRAM1_OFFS(BRAM1_OFFS),
 		.BRAM_BLOCKS(`USE_BRAM_BLOCKS_FOR_VRAM != 0),
 		.VRAM_SDRAM(1'b1),	//this core keeps the whole VRAM in SDRAM
-		.ENABLE(status[53]),
+		.ENABLE(1'b1),	//DIAGNOSTIC: force the cel/fps overlay on so the grid C phase counters are visible (revert to status[53])
+		.SRC_CNT(dbg_src_cnt),
+		.INIT_CNT(dbg_init_cnt),
+		.CALC_CNT(dbg_calc_cnt),
+		.WAIT_CNT2(dbg_wait_cnt2),
+		.TOTAL_CNT(dbg_total_cnt),
+		.CNT_STB(dbg_cnt_stb),
 
 		.VCLK(clk_vid),
 		.CE_PIX(DCLK),

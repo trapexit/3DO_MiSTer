@@ -32,6 +32,12 @@ module P3DO_DEBUG_INFO
 	input             BRAM_BLOCKS,  // USE_BRAM_BLOCKS_FOR_VRAM
 	input             VRAM_SDRAM,   // the whole VRAM is in SDRAM (test core vram-sdram): no BRAM/DDR3 split
 	input             ENABLE,       // OSD option (CLK domain)
+	input      [21:0] SRC_CNT,      //instrument: SE phase counters (CE_R per phase, snapshotted at VBL)
+	input      [21:0] INIT_CNT,
+	input      [21:0] CALC_CNT,
+	input      [21:0] WAIT_CNT2,
+	input      [21:0] TOTAL_CNT,
+	input             CNT_STB,      //instrument: pulse when the SE latched one DrawCels' counts (CLK domain)
 
 	input             VCLK,         // video clock
 	input             CE_PIX,
@@ -87,6 +93,27 @@ module P3DO_DEBUG_INFO
 	wire [24:0] div_rem2 = {div_rem, 1'b0};
 	wire [24:0] div_sub = div_rem2 - {1'b0, snap_frame};
 	reg         shadow_tgl;
+	//instrument (grid C): snapshot the SE phase counters at each DrawCels end (CNT_STB). Display the RAW CE_R
+	//counts in hex (5 digits); the reader converts (1 us = 25 CE_R, CE_R = 25 MHz). A /25 divider here was a
+	//-38 ns critical path on clk_sys, so it is gone. The bench runs all 84 cases in one field, so per-field
+	//totals overflow; per-draw gives one case's split directly.
+	reg [21:0] src_snap, init_snap, calc_snap, wait_snap, total_snap;
+	reg [21:0] src_us, init_us, calc_us, wait_us, total_us;
+	reg        cnt_tgl;
+	always @(posedge CLK) begin
+		if (CNT_STB) begin
+			{src_snap,init_snap,calc_snap,wait_snap,total_snap} <= {SRC_CNT,INIT_CNT,CALC_CNT,WAIT_CNT2,TOTAL_CNT};
+			cnt_tgl <= ~cnt_tgl;
+		end
+	end
+	//no arithmetic: pass the snapshot through one CLK cycle (registers only, no divider)
+	always @(posedge CLK) begin
+		src_us   <= src_snap;
+		init_us  <= init_snap;
+		calc_us  <= calc_snap;
+		wait_us  <= wait_snap;
+		total_us <= total_snap;
+	end
 
 	always @(posedge CLK) begin
 		spron_old <= SPRON;
@@ -198,9 +225,19 @@ module P3DO_DEBUG_INFO
 	reg  [ 1:0] v_cov_d, v_cov_c;
 	reg  [ 7:0] v_bar, v_peak;
 	reg  [ 3:0] v_tens, v_ones;
+	reg [21:0] v_src, v_init, v_calc, v_wait, v_total;
+	reg [2:0] cnt_sync;
 	always @(posedge VCLK) begin
 		tgl_sync <= {tgl_sync[1:0], shadow_tgl};
 		en_sync <= {en_sync[1:0], ENABLE};
+		cnt_sync <= {cnt_sync[1:0], cnt_tgl};
+		if (cnt_sync[2] != cnt_sync[1]) begin
+			v_src <= src_us;
+			v_init <= init_us;
+			v_calc <= calc_us;
+			v_wait <= wait_us;
+			v_total <= total_us;
+		end
 		if (tgl_sync[2] != tgl_sync[1]) begin	// the results are stable for a whole field after the toggle
 			v_disp <= disp;
 			v_draw <= draw;
@@ -234,12 +271,12 @@ module P3DO_DEBUG_INFO
 
 	wire [ 9:0] rx = x - X0;
 	wire [ 9:0] ry = y - Y0;
-	wire [ 1:0] row = ry[4:3];
+	wire [ 2:0] row = ry[5:3];
 	wire [ 2:0] gy = ry[2:0];
 	wire [ 2:0] cpos = rx[6:4];
 	wire [ 2:0] gx = rx[3:1];
-	wire        in_box = x + 10'd1 >= X0 && x <= X0 + 10'd128 && y + 10'd1 >= Y0 && y < Y0 + 10'd32;
-	wire        in_area = x >= X0 && x < X0 + 10'd128 && y >= Y0 && y < Y0 + 10'd32;
+	wire        in_box = x + 10'd1 >= X0 && x <= X0 + 10'd128 && y + 10'd1 >= Y0 && y < Y0 + 10'd48;
+	wire        in_area = x >= X0 && x < X0 + 10'd128 && y >= Y0 && y < Y0 + 10'd48;
 
 	// 5 x 7 hexadecimal digits, each row 5 bits, left pixel in bit 4
 	function automatic [4:0] glyph(input [3:0] c, input [2:0] r);
@@ -281,28 +318,53 @@ module P3DO_DEBUG_INFO
 	reg         ch_on;
 	reg  [23:0] ch_color;
 	reg  [23:0] addr;
+	//v_src..v_total are RAW CE_R counts (no divider; 1 us = 25 CE_R). Shown as 5 hex digits.
+	wire [21:0] src_s  = v_src;
+	wire [21:0] init_s = v_init;
+	wire [21:0] calc_s = v_calc;
+	wire [21:0] wait_s = v_wait;
+	wire [21:0] tot_s  = v_total;
 	always_comb begin
-		addr = row == 2'd0 ? v_disp : v_draw;
+		addr = row == 3'd0 ? v_disp : v_draw;
 		ch = 4'h0;
 		ch_on = 1'b0;
 		ch_color = 24'hFFFFFF;
 		case (row)
-			2'd0, 2'd1: begin
+			3'd0, 3'd1: begin
 				if (cpos == 3'd0) begin
-					ch = row == 2'd0 ? 4'hD : 4'hC;
+					ch = row == 3'd0 ? 4'hD : 4'hC;
 					ch_on = 1'b1;
 				end
 				else if (cpos >= 3'd2) begin
 					ch = addr[4 * (7 - cpos) +: 4];
 					ch_on = 1'b1;
-					ch_color = VRAM_SDRAM && (row == 2'd0 ? v_cov_d : v_cov_c) != 2'd0 ? 24'h40C0FF	// VRAM in SDRAM
-					         : cov_color(row == 2'd0 ? v_cov_d : v_cov_c);
+					ch_color = VRAM_SDRAM && (row == 3'd0 ? v_cov_d : v_cov_c) != 2'd0 ? 24'h40C0FF	// VRAM in SDRAM
+					         : cov_color(row == 3'd0 ? v_cov_d : v_cov_c);
 				end
 			end
-			2'd3: begin
-				if (cpos == 3'd0) begin ch = 4'hF; ch_on = 1'b1; end
-				else if (cpos == 3'd2) begin ch = v_tens; ch_on = 1'b1; end
-				else if (cpos == 3'd3) begin ch = v_ones; ch_on = 1'b1; end
+			3'd2: begin	//engine bar (unchanged)
+				;
+			end
+			//instrument (grid C): one SE phase counter per row, RAW CE_R in hex, 5 digits (cell0 label, cells1-5 digits)
+			3'd3: begin	//SRC: source burst
+				if (cpos == 3'd0) begin ch = 4'h5; ch_on = 1'b1; ch_color = 24'hFF8000; end
+				else begin ch = src_s[(4 * (6 - cpos)) +: 4]; ch_on = 1'b1; ch_color = 24'h40FF40; end
+			end
+			3'd4: begin	//INIT: corner row init
+				if (cpos == 3'd0) begin ch = 4'hA; ch_on = 1'b1; ch_color = 24'hFF8000; end
+				else begin ch = init_s[(4 * (6 - cpos)) +: 4]; ch_on = 1'b1; ch_color = 24'h40FF40; end
+			end
+			3'd5: begin	//CALC: corner walk
+				if (cpos == 3'd0) begin ch = 4'hC; ch_on = 1'b1; ch_color = 24'hFF8000; end
+				else begin ch = calc_s[(4 * (6 - cpos)) +: 4]; ch_on = 1'b1; ch_color = 24'h40FF40; end
+			end
+			3'd6: begin	//WAIT: MS_SPRDATA_NEXT wait
+				if (cpos == 3'd0) begin ch = 4'hE; ch_on = 1'b1; ch_color = 24'hFF8000; end
+				else begin ch = wait_s[(4 * (6 - cpos)) +: 4]; ch_on = 1'b1; ch_color = 24'h40FF40; end
+			end
+			3'd7: begin	//TOTAL: every CE_R with SPRON (the anchor)
+				if (cpos == 3'd0) begin ch = 4'hB; ch_on = 1'b1; ch_color = 24'hFF8000; end
+				else begin ch = tot_s[(4 * (6 - cpos)) +: 4]; ch_on = 1'b1; ch_color = 24'h40C0FF; end
 			end
 			default: ;
 		endcase
@@ -315,7 +377,7 @@ module P3DO_DEBUG_INFO
 	always_comb begin
 		ovl = 24'h202020;
 		if (in_area) begin
-			if (row == 2'd2) begin
+			if (row == 3'd2) begin
 				if (gy < 3'd6) begin
 					if (bx == {1'b0, v_peak[7:1]} && v_peak != 8'd0) ovl = 24'hFFFFFF;
 					else if (bx < {1'b0, v_bar[7:1]}) ovl = 24'hFF8000;

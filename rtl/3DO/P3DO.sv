@@ -106,7 +106,13 @@ module P3DO
 	output             DBG_SPRON,		//debug overlay (debug_info.sv)
 	output     [23: 0] DBG_WBASE,
 	output     [23: 0] DBG_VCURR,
-	output             DBG_VCURR_STB
+	output             DBG_VCURR_STB,
+	output reg [21: 0] DBG_SRC_CNT,   //instrument: SE phase counters (see MADAM_SE)
+	output reg [21: 0] DBG_INIT_CNT,
+	output reg [21: 0] DBG_CALC_CNT,
+	output reg [21: 0] DBG_WAIT_CNT2,
+	output reg [21: 0] DBG_TOTAL_CNT,
+	output             DBG_CNT_STB
 	
 `ifdef DEBUG
 	                  ,
@@ -337,7 +343,14 @@ module P3DO
 		.DBG_SPRON(DBG_SPRON),
 		.DBG_WBASE(DBG_WBASE),
 		.DBG_VCURR(DBG_VCURR),
-		.DBG_VCURR_STB(DBG_VCURR_STB)
+		.DBG_VCURR_STB(DBG_VCURR_STB),
+		.VBL_N(VBLK_N),
+		.DBG_SRC_CNT(DBG_SRC_CNT),
+		.DBG_INIT_CNT(DBG_INIT_CNT),
+		.DBG_CALC_CNT(DBG_CALC_CNT),
+		.DBG_WAIT_CNT2(DBG_WAIT_CNT2),
+		.DBG_TOTAL_CNT(DBG_TOTAL_CNT),
+		.DBG_CNT_STB(DBG_CNT_STB)
 	);
 	assign MADAM_DI = CPU_DBE ? CPU_DO : DI;
 	

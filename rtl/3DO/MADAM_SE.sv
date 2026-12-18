@@ -13,6 +13,7 @@ module MADAM_SE
 	input              CE_R,
 	input              CE_F,
 	input              CE_RP,		//a CE_R while the console is stopped for the memory (VRAM in SDRAM)
+	input              VBL_N,	//instrument: vertical blank, the frame boundary the phase counters reset on
 
 	input      [31: 0] CPU_DI,
 	input      [23: 2] MADR,
@@ -49,7 +50,13 @@ module MADAM_SE
 	
 	input              DBG_SPR_EN,
 	input      [ 7: 0] DBG_EXT,
-	output     [23: 0] DBG_WBASE	//debug overlay: frame buffer of the cel engine (REGCTL3)
+	output     [23: 0] DBG_WBASE,	//debug overlay: frame buffer of the cel engine (REGCTL3)
+	output reg [21: 0] DBG_SRC_CNT,   //instrument: CE_R in the source burst (SPR_OFFS/SPR_CALC/SPR_DATA)
+	output reg [21: 0] DBG_INIT_CNT,  //instrument: CE_R in the corner row init (CRN_ROW_INIT0..10)
+	output reg [21: 0] DBG_CALC_CNT,  //instrument: CE_R in the corner walk (CRN_CALC)
+	output reg [21: 0] DBG_WAIT_CNT2, //instrument: CE_R in MS_SPRDATA_NEXT while waiting (source not loaded)
+	output reg [21: 0] DBG_TOTAL_CNT, //instrument: every CE_R with SPRON (the anchor)
+	output             DBG_CNT_STB   //instrument: pulse when one DrawCels' counts were latched
 	
 `ifdef DEBUG
 	                   ,
@@ -784,6 +791,9 @@ module MADAM_SE
 	bit          UNPACKER_A_TAK_EN,UNPACKER_B_TAK_EN;
 	bit          UNPACKER_A_LOAD_NEXT,UNPACKER_B_LOAD_NEXT;
 	bit          UNPACKER_A_EOL,UNPACKER_B_EOL;
+`ifdef SIM
+	wire [10: 0] UNPACKER_A_PIX_CNT_SIM;
+`endif
 	bit          UNPACKER_A_READY,UNPACKER_B_READY;
 	bit          UNPACKER_A_READY_IN,UNPACKER_B_READY_IN;
 	bit          UNPACKER_A_NOSRC,UNPACKER_B_NOSRC,UNPACKER_A_NEXT_T,UNPACKER_B_NEXT_T;
@@ -1012,6 +1022,9 @@ module MADAM_SE
 		.NEXT_T(UNPACKER_A_NEXT_T),
 		.PKT(UNPACKER_A_PKT),
 		.PKT_TR(UNPACKER_A_PKT_TR)
+`ifdef SIM
+		,.PIX_CNT_SIM(UNPACKER_A_PIX_CNT_SIM)
+`endif
 	);
 	
 	MADAM_UNPACKER UNPACKER_B
@@ -1665,6 +1678,49 @@ module MADAM_SE
 			end
 		end
 	end 
+
+	//instrument (grid C): CE_R spent in each phase of ONE DrawCels call, latched at its end (SPRITE_END pulse in MS_END).
+	//Per-field latching is useless: the bench runs all 84 cases inside one field, which overflows. Per-draw gives a
+	//single case's split directly. SPRITE_END is set at MS_END on one CE_R and cleared on the NEXT CE_R, so it is high for
+	//two CLK cycles; gating the latch on CE_R makes it a true one-shot per draw (without the gate the second CLK cycle
+	//would overwrite the published counts with the just-zeroed ones).
+	bit          SPREND_REQ_FF;
+	always @(posedge CLK or negedge RST_N) begin
+		if (!RST_N) SPREND_REQ_FF <= 1'b0;
+		else if (EN && CE_R) SPREND_REQ_FF <= SPREND_REQ;
+	end
+	wire         PH_DRAW_END = SPREND_REQ & ~SPREND_REQ_FF & CE_R;	//one-shot on SPREND_REQ rising edge = end of ONE DrawCels list (SPRITE_END fires per-cel and SPRON can glitch, so latch here)
+	wire [21: 0] PH_SRC_INC  = SPRON & CE_R & ((BUS_STATE == SPR_OFFS0 || BUS_STATE == SPR_OFFS1 || BUS_STATE == SPR_OFFS2 || BUS_STATE == SPR_OFFS3) ||
+	                                          (BUS_STATE == SPR_CALC0 || BUS_STATE == SPR_CALC1) || (BUS_STATE == SPR_DATA0 || BUS_STATE == SPR_DATA1));
+	wire [21: 0] PH_INIT_INC = SPRON & CE_R & ((CRNA_ST >= CRN_ROW_INIT0 && CRNA_ST <= CRN_ROW_INIT10) || (CRNB_ST >= CRN_ROW_INIT0 && CRNB_ST <= CRN_ROW_INIT10));
+	wire [21: 0] PH_CALC_INC = SPRON & CE_R & ((CRNA_ST == CRN_CALC) || (CRNB_ST == CRN_CALC));
+	wire [21: 0] PH_WAIT_INC = SPRON & CE_R & (MAIN_ST == MS_SPRDATA_NEXT) & !SPRDATA_A_RUN & !SPRDATA_B_RUN & !ROW_A_FULL_LOADED;
+	wire [21: 0] PH_TOTAL_INC = SPRON & CE_R;
+	reg  [21: 0] SRC_CNT,INIT_CNT,CALC_CNT,WAIT_CNT2,TOTAL_CNT;
+	reg          cnt_stb_r;
+	always @(posedge CLK or negedge RST_N) begin
+		if (!RST_N) begin
+			{SRC_CNT,INIT_CNT,CALC_CNT,WAIT_CNT2,TOTAL_CNT} <= '0;
+			{DBG_SRC_CNT,DBG_INIT_CNT,DBG_CALC_CNT,DBG_WAIT_CNT2,DBG_TOTAL_CNT} <= '0;
+			cnt_stb_r <= 0;
+		end
+		else begin
+			cnt_stb_r <= 0;
+			if (EN) begin
+				if (PH_DRAW_END) begin	//end of one DrawCels: publish this draw's counts, restart the accumulation
+					{DBG_SRC_CNT,DBG_INIT_CNT,DBG_CALC_CNT,DBG_WAIT_CNT2,DBG_TOTAL_CNT} <= {SRC_CNT,INIT_CNT,CALC_CNT,WAIT_CNT2,TOTAL_CNT};
+					{SRC_CNT,INIT_CNT,CALC_CNT,WAIT_CNT2,TOTAL_CNT} <= '0;
+					cnt_stb_r <= 1;
+				end
+				if (PH_SRC_INC)  SRC_CNT  <= SRC_CNT  + 22'd1;
+				if (PH_INIT_INC) INIT_CNT <= INIT_CNT + 22'd1;
+				if (PH_CALC_INC) CALC_CNT <= CALC_CNT + 22'd1;
+				if (PH_WAIT_INC) WAIT_CNT2 <= WAIT_CNT2 + 22'd1;
+				if (PH_TOTAL_INC) TOTAL_CNT <= TOTAL_CNT + 22'd1;
+			end
+		end
+	end
+	assign DBG_CNT_STB = cnt_stb_r;
 	assign CRNA_READY = !XY_FIFO_A_LESSHALF || (CRNA_DONE && !XY_FIFO_A_EMPTY);
 	assign CRNB_READY = !XY_FIFO_A_LESSHALF || (CRNB_DONE && !SPRDATA_ENG_B_DISABLE && !XY_FIFO_A_EMPTY);
 	assign CRNA_FINISH = (CRNA_ST == CRN_IDLE && XY_FIFO_A_EMPTY && (CRNB_ST == CRN_IDLE || !LRFORM) && !(|PACE_A[23:2]));
@@ -3083,7 +3139,10 @@ module MADAM_UNPACKER (
 	output             NOSRC,
 	output             NEXT_T,
 	output reg         PKT,		//a packet header has just been read
-	output reg         PKT_TR
+	output reg         PKT_TR,
+`ifdef SIM
+	output reg [10: 0] PIX_CNT_SIM
+`endif
 	
 `ifdef DEBUG
 	                   ,
@@ -3107,6 +3166,9 @@ module MADAM_UNPACKER (
 	bit  [ 5: 0] COUNT;
 	bit  [ 3: 0] SKIP_CNT;
 	wire SKIP = (SKIP_CNT != PRE0_SKPX);
+`ifdef SIM
+	bit [10: 0] PIX_CNT;	// hoisted for the SIM probe
+`endif
 	
 	always @(posedge CLK) begin
 		bit  [ 3: 0] BIT_CNT;
@@ -3116,7 +3178,9 @@ module MADAM_UNPACKER (
 		bit  [31: 0] BUF;
 		bit          BUF_LOAD;
 		bit          CODE_NEXT,CODE_OUT;
+`ifndef SIM
 		bit  [10: 0] PIX_CNT;
+`endif
 		bit  [31: 0] TEMP;
 		bit  [15: 0] CODE;
 	
@@ -3303,6 +3367,9 @@ module MADAM_UNPACKER (
 	assign READY = ((UP_ST == UP_DATA_READ || UP_ST == UP_TRANSPARENT) && AVAIL && !SKIP) || (UP_ST == UP_DATA_REPEAT && !SKIP);
 	assign NOSRC = UP_ST == UP_TRANSPARENT || UP_ST == UP_DATA_REPEAT;			//the next pixel does not come from the source
 	assign NEXT_T = UP_ST == UP_TRANSPARENT || (UP_ST == UP_DATA_REPEAT && T);		//the next pixel is one of a packed transparent run
+`ifdef SIM
+	assign PIX_CNT_SIM = PIX_CNT;
+`endif
 
 endmodule
 	

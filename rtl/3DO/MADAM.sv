@@ -7,6 +7,7 @@ module MADAM
 	input              CE_R,
 	input              CE_F,
 	input              CE_RP,		//a CE_R while the console is stopped for the memory (VRAM in SDRAM)
+	input              VBL_N,	//instrument: vertical blank (frame boundary for the SE phase counters)
 
 //	input              RESET_N,
 	
@@ -92,7 +93,13 @@ module MADAM
 	output             DBG_SPRON,		//debug overlay (debug_info.sv): the cel engine runs
 	output     [23: 0] DBG_WBASE,		//  its frame buffer (REGCTL3)
 	output     [23: 0] DBG_VCURR,		//  current-line address of a display list entry that loads one
-	output             DBG_VCURR_STB
+	output             DBG_VCURR_STB,
+	output reg [21: 0] DBG_SRC_CNT,   //instrument: SE phase counters (see MADAM_SE)
+	output reg [21: 0] DBG_INIT_CNT,
+	output reg [21: 0] DBG_CALC_CNT,
+	output reg [21: 0] DBG_WAIT_CNT2,
+	output reg [21: 0] DBG_TOTAL_CNT,
+	output             DBG_CNT_STB
 	
 `ifdef DEBUG
 	                  ,
@@ -757,7 +764,14 @@ module MADAM
 		
 		.DBG_SPR_EN(DBG_SPR_EN),
 		.DBG_EXT(DBG_EXT),
-		.DBG_WBASE(DBG_WBASE)
+		.DBG_WBASE(DBG_WBASE),
+		.VBL_N(VBL_N),
+		.DBG_SRC_CNT(DBG_SRC_CNT),
+		.DBG_INIT_CNT(DBG_INIT_CNT),
+		.DBG_CALC_CNT(DBG_CALC_CNT),
+		.DBG_WAIT_CNT2(DBG_WAIT_CNT2),
+		.DBG_TOTAL_CNT(DBG_TOTAL_CNT),
+		.DBG_CNT_STB(DBG_CNT_STB)
 	);
 	
 	MADAM_SPORT SPORT
