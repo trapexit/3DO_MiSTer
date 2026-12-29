@@ -3148,8 +3148,9 @@ module MADAM_UNPACKER (
 	output             NOSRC,
 	output             NEXT_T,
 	output reg         PKT,		//a packet header has just been read
-	output reg         PKT_TR,
+	output reg         PKT_TR
 `ifdef SIM
+	                   ,
 	output reg [10: 0] PIX_CNT_SIM
 `endif
 	
