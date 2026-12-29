@@ -36,7 +36,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends aria2 build-essential zstd locales \
-            libglib2.0-0t64 libsm6 libice6 libxext6 libxft6 libxrender1 libxtst6 libxi6 libx11-6 \
+            libglib2.0-0t64 libsm6 libice6 libxext6 libxft2 libxrender1 libxtst6 libxi6 libx11-6 \
             libxcb1 libfontconfig1 libfreetype6 libudev1
           sudo locale-gen en_US.UTF-8
 
