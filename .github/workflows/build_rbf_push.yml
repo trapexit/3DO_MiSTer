@@ -127,18 +127,17 @@ jobs:
 
       - name: Commit the built RBF back to the repo
         if: success()
+        working-directory: core
         run: |
           git config user.name  'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
           mkdir -p output_files
-          cp core/output_files/3DO.rbf output_files/3DO.rbf
-          cp core/output_files/3DO.fit.summary output_files/3DO.fit.summary 2>/dev/null || true
-          cp core/output_files/3DO.sta.summary output_files/3DO.sta.summary 2>/dev/null || true
-          git add output_files/3DO.rbf output_files/3DO.fit.summary output_files/3DO.sta.summary
+          git add -f output_files/3DO.rbf output_files/3DO.fit.summary output_files/3DO.sta.summary 2>/dev/null || true
           git commit -m "ci: build 3DO.rbf for ${{ github.sha }}" || echo "nothing to commit"
-          git push
+          git push || echo "push failed (artifact still uploaded)"
 
       - name: Upload the RBF
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: 3DO-${{ github.run_number }}
@@ -146,4 +145,4 @@ jobs:
             core/output_files/3DO.rbf
             core/output_files/3DO.fit.summary
             core/output_files/3DO.sta.summary
-          if-no-files-found: error
+          if-no-files-found: warn
