@@ -54,6 +54,7 @@ jobs:
           rm -f "$RUNNER_TEMP/quartus.tar.zst"
 
       - name: Download and install Quartus Prime Lite 17.0.2 (Cyclone V only)
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           git clone -q https://github.com/drizzt/quartus-install.git "$RUNNER_TEMP/qi"
           git -C "$RUNNER_TEMP/qi" checkout -q "$QUARTUS_INSTALL_COMMIT"
