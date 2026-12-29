@@ -68,35 +68,37 @@ jobs:
           AK="https://download.altera.com/akdlm/software/acdsinst"
           IN="https://downloads.intel.com/akdlm/software/acdsinst"
           # fetch <out> <expected-bytes> <url...>
+          # wget with a desktop-Firefox UA: akdlm's Akamai edge 403s curl's UA string but
+          # serves the full multi-GB file to wget's Firefox UA. Size-check each download.
+          UA="Mozilla/5.0 (X11; Linux x86_64; rv:156.0) Gecko/20100101 Firefox/156.0"
           fetch() {
             local out="$1" want="$2"; shift 2
             for u in "$@"; do
-              for try in 1 2 3 4 5; do
-                code=$(curl -sL -A 'Mozilla/5.0 (X11; Linux x86_64)' -o "$out.part" -w '%{http_code}' --max-time 600 "$u" || echo 000)
+              for try in 1 2 3; do
+                rm -f "$out.part"
+                wget -q -U "$UA" -O "$out.part" --tries=1 --timeout=60 "$u" || true
                 got=$(stat -c%s "$out.part" 2>/dev/null || echo 0)
-                if [ "$code" = "200" ] && [ "$got" = "$want" ]; then mv "$out.part" "$out"; echo "fetched $out ($got bytes) from $u"; return 0; fi
-                echo "fetch $out: http $code got=$got want=$want (try $try) $u"; sleep $((try*4))
+                if [ "$got" = "$want" ]; then mv "$out.part" "$out"; echo "fetched $out ($got bytes) from $u"; return 0; fi
+                echo "fetch $out: got=$got want=$want (try $try) $u"; sleep $((try*4))
               done
             done
             rm -f "$out.part"; return 1
           }
           fetch QuartusLiteSetup-17.0.0.595-linux.run 2159187696 \
-            "$IN/17.0std/595/ib_installers/QuartusLiteSetup-17.0.0.595-linux.run" \
             "$AK/17.0std/595/ib_installers/QuartusLiteSetup-17.0.0.595-linux.run" \
+            "$IN/17.0std/595/ib_installers/QuartusLiteSetup-17.0.0.595-linux.run" \
             "$A/20210509081824id_/$AK/17.0std/595/ib_installers/QuartusLiteSetup-17.0.0.595-linux.run"
           fetch QuartusSetup-17.0.2.602-linux.run 2195984594 \
-            "$IN/17.0std.2/602/update/QuartusSetup-17.0.2.602-linux.run" \
             "$AK/17.0std.2/602/update/QuartusSetup-17.0.2.602-linux.run" \
+            "$IN/17.0std.2/602/update/QuartusSetup-17.0.2.602-linux.run" \
             "$A/20210509072753id_/$AK/17.0std.2/602/update/QuartusSetup-17.0.2.602-linux.run"
           fetch cyclonev-17.0.0.595.qdz 1227479242 \
-            "https://courses.cs.washington.edu/courses/cse369/software/cyclonev-17.0.0.595.qdz" \
-            "$AK/17.0std/595/ib_installers/cyclonev-17.0.0.595.qdz"
+            "$AK/17.0std/595/ib_installers/cyclonev-17.0.0.595.qdz" \
+            "https://courses.cs.washington.edu/courses/cse369/software/cyclonev-17.0.0.595.qdz"
           ls -la QuartusLiteSetup-17.0.0.595-linux.run QuartusSetup-17.0.2.602-linux.run cyclonev-17.0.0.595.qdz
-          # Point aria2's own pass at full-file mirrors so it does not re-hit truncated/403 URLs.
+          # Files are already complete in CWD; aria2's pass finds them and skips re-download.
+          # No TOML rewrite needed (akdlm is first and serves full files to wget's UA).
           T="$RUNNER_TEMP/qi/quartus-urls.toml"
-          sed -i "s#$AK/17.0std/595/ib_installers/QuartusLiteSetup-17.0.0.595-linux.run#$IN/17.0std/595/ib_installers/QuartusLiteSetup-17.0.0.595-linux.run#" "$T"
-          sed -i "s#$AK/17.0std.2/602/update/QuartusSetup-17.0.2.602-linux.run#$IN/17.0std.2/602/update/QuartusSetup-17.0.2.602-linux.run#" "$T"
-          sed -i "s#$AK/17.0std/595/ib_installers/cyclonev-17.0.0.595.qdz#https://courses.cs.washington.edu/courses/cse369/software/cyclonev-17.0.0.595.qdz#" "$T"
           python3 "$RUNNER_TEMP/qi/quartus-install.py" --prune --fix-libpng --fix-libncurses 17.0lite "$QUARTUS_DIR" c5
           du -sh "$QUARTUS_DIR"
           tar --zstd -cf "$RUNNER_TEMP/quartus.tar.zst" "$QUARTUS_DIR"
