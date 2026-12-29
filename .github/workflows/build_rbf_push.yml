@@ -14,7 +14,7 @@ permissions:
 
 env:
   QUARTUS_DIR: /opt/intelFPGA_lite/17.0
-  QUARTUS_CACHE_KEY: quartus-lite-17.0.2-c5-v1
+  QUARTUS_CACHE_KEY: quartus-lite-17.0.2-c5-v2
   QUARTUS_INSTALL_COMMIT: 110b1e7a519193caf6d92a2b4412cf7f85858354
 
 jobs:
