@@ -415,7 +415,8 @@ module MADAM_SPRYTE_DATA_FIFO (
 	output            FULL,
 	output            LESSHALF,
 	input      [ 4: 0] THR,	//experiment thr2_16: the refill threshold
-	output            EMPTY
+	output            EMPTY,
+	output reg  [ 4: 0] AMT	//experiment exp_waitocc: FIFO occupancy for the tb probe
 );
 
 	bit  [ 3: 0] RADDR;
@@ -446,6 +447,7 @@ module MADAM_SPRYTE_DATA_FIFO (
 	assign FULL = AMOUNT[4];
 	assign LESSHALF = (AMOUNT <= THR);	//experiment thr2_16	//FZ-10 (disc 3.3, CELS LARGEURS): the time per row steps at source words 5, 9, 13, not 2, 6, 10
 	assign EMPTY = ~|AMOUNT;
+	always @(posedge CLK) if (EN) AMT <= AMOUNT;	//experiment exp_waitocc
 	
 `ifdef SIM
 

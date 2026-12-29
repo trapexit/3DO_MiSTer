@@ -56,6 +56,7 @@ module MADAM_SE
 	output reg [21: 0] DBG_CALC_CNT,  //instrument: CE_R in the corner walk (CRN_CALC)
 	output reg [21: 0] DBG_WAIT_CNT2, //instrument: CE_R in MS_SPRDATA_NEXT while waiting (source not loaded)
 	output reg [21: 0] DBG_TOTAL_CNT, //instrument: every CE_R with SPRON (the anchor)
+	output reg [21: 0] DBG_REGIS_CNT, //instrument: CE_R in the REGIS span-walk (CRN_REGIS, the shear slow path)
 	output             DBG_CNT_STB   //instrument: pulse when one DrawCels' counts were latched
 	
 `ifdef DEBUG
@@ -953,6 +954,7 @@ module MADAM_SE
 	bit  [15: 0] SPR_FIFO_A_OUT;
 	bit          SPR_FIFO_A_HALF;
 	bit          SPR_FIFO_A_EMPTY;
+	wire [4: 0] SPR_FIFO_A_AMT;	//experiment exp_waitocc: FIFO occupancy for the tb probe
 	MADAM_SPRYTE_DATA_FIFO SPR_FIFO_A 
 	(
 		.CLK(CLK),
@@ -966,7 +968,8 @@ module MADAM_SE
 		.DOUT(SPR_FIFO_A_OUT),
 		.LESSHALF(SPR_FIFO_A_HALF),
 		.THR(SCOB_PRE0.BPP == 3'd6 ? 5'd2 : 5'd3),
-		.EMPTY(SPR_FIFO_A_EMPTY)
+		.EMPTY(SPR_FIFO_A_EMPTY),
+		.AMT(SPR_FIFO_A_AMT)
 	);
 	
 	wire [15: 0] SPR_FIFO_B_DIN = LRFORM ? MDTI[15:0] : !PDATA_LOAD_A0 ? MDTI[31:16] : LOAD_BUF;
@@ -976,6 +979,7 @@ module MADAM_SE
 	bit  [15: 0] SPR_FIFO_B_OUT;
 	bit          SPR_FIFO_B_HALF;
 	bit          SPR_FIFO_B_EMPTY;
+	wire [4: 0] SPR_FIFO_B_AMT;	//experiment exp_waitocc
 	MADAM_SPRYTE_DATA_FIFO SPR_FIFO_B 
 	(
 		.CLK(CLK),
@@ -989,7 +993,8 @@ module MADAM_SE
 		.DOUT(SPR_FIFO_B_OUT),
 		.LESSHALF(SPR_FIFO_B_HALF),
 		.THR(SCOB_PRE0.BPP == 3'd6 ? 5'd2 : 5'd3),
-		.EMPTY(SPR_FIFO_B_EMPTY)
+		.EMPTY(SPR_FIFO_B_EMPTY),
+		.AMT(SPR_FIFO_B_AMT)
 	);
 	
 	//613a,613b
@@ -1695,21 +1700,22 @@ module MADAM_SE
 	wire [21: 0] PH_INIT_INC = SPRON & CE_R & ((CRNA_ST >= CRN_ROW_INIT0 && CRNA_ST <= CRN_ROW_INIT10) || (CRNB_ST >= CRN_ROW_INIT0 && CRNB_ST <= CRN_ROW_INIT10));
 	wire [21: 0] PH_CALC_INC = SPRON & CE_R & ((CRNA_ST == CRN_CALC) || (CRNB_ST == CRN_CALC));
 	wire [21: 0] PH_WAIT_INC = SPRON & CE_R & (MAIN_ST == MS_SPRDATA_NEXT) & !SPRDATA_A_RUN & !SPRDATA_B_RUN & !ROW_A_FULL_LOADED;
+	wire [21: 0] PH_REGIS_INC = SPRON & CE_R & ((CRNA_ST == CRN_REGIS) || (CRNB_ST == CRN_REGIS));
 	wire [21: 0] PH_TOTAL_INC = SPRON & CE_R;
-	reg  [21: 0] SRC_CNT,INIT_CNT,CALC_CNT,WAIT_CNT2,TOTAL_CNT;
+	reg  [21: 0] SRC_CNT,INIT_CNT,CALC_CNT,WAIT_CNT2,TOTAL_CNT,REGIS_CNT;
 	reg          cnt_stb_r;
 	always @(posedge CLK or negedge RST_N) begin
 		if (!RST_N) begin
-			{SRC_CNT,INIT_CNT,CALC_CNT,WAIT_CNT2,TOTAL_CNT} <= '0;
-			{DBG_SRC_CNT,DBG_INIT_CNT,DBG_CALC_CNT,DBG_WAIT_CNT2,DBG_TOTAL_CNT} <= '0;
+			{SRC_CNT,INIT_CNT,CALC_CNT,WAIT_CNT2,TOTAL_CNT,REGIS_CNT} <= '0;
+			{DBG_SRC_CNT,DBG_INIT_CNT,DBG_CALC_CNT,DBG_WAIT_CNT2,DBG_TOTAL_CNT,DBG_REGIS_CNT} <= '0;
 			cnt_stb_r <= 0;
 		end
 		else begin
 			cnt_stb_r <= 0;
 			if (EN) begin
 				if (PH_DRAW_END) begin	//end of one DrawCels: publish this draw's counts, restart the accumulation
-					{DBG_SRC_CNT,DBG_INIT_CNT,DBG_CALC_CNT,DBG_WAIT_CNT2,DBG_TOTAL_CNT} <= {SRC_CNT,INIT_CNT,CALC_CNT,WAIT_CNT2,TOTAL_CNT};
-					{SRC_CNT,INIT_CNT,CALC_CNT,WAIT_CNT2,TOTAL_CNT} <= '0;
+					{DBG_SRC_CNT,DBG_INIT_CNT,DBG_CALC_CNT,DBG_WAIT_CNT2,DBG_TOTAL_CNT,DBG_REGIS_CNT} <= {SRC_CNT,INIT_CNT,CALC_CNT,WAIT_CNT2,TOTAL_CNT,REGIS_CNT};
+					{SRC_CNT,INIT_CNT,CALC_CNT,WAIT_CNT2,TOTAL_CNT,REGIS_CNT} <= '0;
 					cnt_stb_r <= 1;
 				end
 				if (PH_SRC_INC)  SRC_CNT  <= SRC_CNT  + 22'd1;
@@ -1717,6 +1723,7 @@ module MADAM_SE
 				if (PH_CALC_INC) CALC_CNT <= CALC_CNT + 22'd1;
 				if (PH_WAIT_INC) WAIT_CNT2 <= WAIT_CNT2 + 22'd1;
 				if (PH_TOTAL_INC) TOTAL_CNT <= TOTAL_CNT + 22'd1;
+				if (PH_REGIS_INC) REGIS_CNT <= REGIS_CNT + 22'd1;
 			end
 		end
 	end
@@ -2171,6 +2178,7 @@ module MADAM_SE
 	bit          GEO_AREA125;	//fix_rot16: one source pixel covers 1.25 screen pixels or more
 	bit          GEO_AXIS,GEO_Y12;
 	bit          GEO_T90;	//fix_rot90: turned by 90 or 270 degrees (HDX = VDY = 0)
+	bit          GEO_SHEAR_SLOP;	//fix_shear_pace: horizontal shear of one source pixel >= 1.5 px (GEO_LDX >= 1.5 in 16.16), the per-row source-X advance grid C shears on
 	//ACE, vertical scale between 1 and 2: 12 + K * (scale - 1) per source pixel of one engine (fix_y12p)
 	wire [15: 0] Y12_K = 16'd12;
 	wire [31: 0] Y12_PROD = {16'd0,GEO_VABS[15:0]} * {16'd0,Y12_K};
@@ -2240,6 +2248,7 @@ module MADAM_SE
 		GEO_AREA125 <= TSK_AREA >= 33'h0_0001_4000;
 		GEO_AXIS <= ~|{GEO_LDX_H,GEO_LDX_L,GEO_DY_H,GEO_DY_L};
 		GEO_T90 <= ~|{GEO_DX_H,GEO_DX_L,GEO_LDY_H,GEO_LDY_L} && |{GEO_LDX_H,GEO_LDX_L} && |{GEO_DY_H,GEO_DY_L};
+		GEO_SHEAR_SLOP <= (GEO_LDX_H[15] ? ~{GEO_LDX_H,GEO_LDX_L} + 32'd1 : {GEO_LDX_H,GEO_LDX_L}) >= 32'h0001_8000;	//fix_shear_pace: |LinedX| >= 1.5 px in 16.16
 		ACE_ON <= SCOB_FLAG.ACE;
 		ROT_PAR <= ROT_AON ? {2'd0,ROT_APROD[21:16] + {5'd0,ROT_APROD[15]}} : 8'd0;
 		ROT_B <= !ROT_BON || ROT_BX <= 38'sd0 ? 8'd0 : ROT_BR >= 38'sd524288 ? 8'd8 : {4'd0,ROT_BR[19:16]};
@@ -2262,7 +2271,7 @@ module MADAM_SE
 	wire [ 7: 0] PACE_ACE = GEO_Y12 ? 8'd12 + Y12_ADD : ((SCOB_PRE0.BPP == 3'd6 ? 8'd4 : 8'd4) - (SCOB_FLAG.LCE ? 8'd1 : 8'd0)) + GEO_ACEX + (GEO_T90 ? 8'd14 : 8'd0) + ROT_PAR;	/*fix_rot5 A*/	//ACE + LCE: FZ-10 4 to 9 % faster than ACE alone
 	wire [ 7: 0] PACE_PIX = SCOB_FLAG.ACE ? PACE_ACE :
 	                        SCOB_PRE0.BPP == 3'd6 ? (GEO_AXIS ? (GEO_LINES >= 5'd2 ? 8'd4 : GEO_HALF ? 8'd2 : 8'd1) : GEO_EXT15 || GEO_AREA125 ? 8'd4 : GEO_T90 ? 8'd3 : GEO_HALF ? 8'd2 : 8'd1) :	/*fix_rot16 (vsd50): turned or sheared cels*/	/*experiment ex6: 3 -> 1; ex15: 2 on half-line rows*/
-	                        SCOB_PRE0.BPP >= 3'd3 ? 8'd1 : 8'd0;
+	                        SCOB_PRE0.BPP >= 3'd3 ? (GEO_SHEAR_SLOP ? 8'd4 : 8'd1) : 8'd0;	/*fix_shear_pace: coded shear >= 1.5px (|LinedX|) pays the line-walk pace; GEO_EXT15 stays 0 under grid C (HDY=0) so the shear signal is LinedX*/
 	//no penalty for two pixels written in the same cycle in different words: FZ-10 disc 3.4 page J, ACE at y 0-3 costs the same
 	//a transparent pixel, on top of the drawn pixel above
 	wire [ 7: 0] PACE_TRANS = SCOB_FLAG.ACE ? 8'd0 : (SCOB_PRE0.BPP == 3'd6 ? 8'd1 : 8'd3);	//with ACE the pixel cost PACE_ACE already covers it
@@ -3588,7 +3597,7 @@ module MADAM_MATH_PLATFORM (
 	bit          CX_N,CY_N,CX_CLIP,CY_CLIP;
 	bit          LDX_Z,LDY_Z,LDX_N,LDY_N,LDX_ONE,LDY_ONE;
 	bit          DX_Z,DY_Z,DX_N,DY_N,DX_ONE,DY_ONE;
-	bit          DDX_Z,DDY_Z,DDX_N,DDY_N;
+	bit          DDX_Z,DDY_Z,DDX_N,DDY_N,DDX_ONE,DDY_ONE;
 	
 	
 	bit  [31: 0] Xa0,Xa1,Xa2,Xa3;
@@ -3720,7 +3729,11 @@ module MADAM_MATH_PLATFORM (
 		endcase
 	end
 	
-	wire MUNK_FUNC = DDX_Z & DDY_Z & ((DX_Z & DY_ONE & LDY_Z & LDX_ONE) | (DX_ONE & DY_Z & LDX_Z & LDY_ONE));
+	//fix_shear_munk: a linear shear (both first deltas +/-1 px, zero second deltas) is still an axis-parallel span per
+	//line, so the MUNK fast path covers it; the per-row Xa advance (DXa0) carries the shear offset. Without this the shear
+	//falls to the REGIS span walk (~2 CE_R per source pixel per edge), which is the whole grid C shear overhead.
+	wire MUNK_FUNC = DDX_Z & DDY_Z & ((DX_Z & DY_ONE & LDY_Z & LDX_ONE) | (DX_ONE & DY_Z & LDY_ONE) |
+	                                  (DDX_ONE & DDY_ONE & DX_ONE & DY_ONE));
 	wire LINE_CLIP = (CX_N    & (DX_Z |  DX_N) & (DDX_Z |  DDX_N) & (LDX_Z |  LDX_N /*| LSC*/)) | (CY_N    & (DY_Z |  DY_N) & (DDY_Z |  DDY_N) & (LDY_Z |  LDY_N /*| LSC*/)) | 
 	                 (CX_CLIP & (DX_Z | ~DX_N) & (DDX_Z | ~DDX_N) & (LDX_Z | ~LDX_N /*| LSC*/)) | (CY_CLIP & (DY_Z | ~DY_N) & (DDY_Z | ~DDY_N) & (LDY_Z | ~LDY_N /*| LSC*/));
 	wire REGION_CLIP = (Xa0[31] & Xa1[31] & Xa2[31] & Xa3[31]) | (Ya0[31] & Ya1[31] & Ya2[31] & Ya3[31]) |
@@ -3763,7 +3776,9 @@ module MADAM_MATH_PLATFORM (
 				DXa3 <= DXa0 + {Xtemp,XS0};
 				DYa3 <= DYa0 + {Ytemp,YS0};
 				DDX_Z <= ~|{Xtemp,XS0[15:4]}; DDX_N <= Xtemp[15];
+				DDX_ONE <= (Xtemp[15:4] == 12'h001 | Xtemp[15:4] == 12'hFFF) & ~|{Xtemp[3:0],XS0[15:4]};
 				DDY_Z <= ~|{Ytemp,YS0[15:4]}; DDY_N <= Ytemp[15];
+				DDY_ONE <= (Ytemp[15:4] == 12'h001 | Ytemp[15:4] == 12'hFFF) & ~|{Ytemp[3:0],YS0[15:4]};
 			end
 			
 			if (CTL.A12C_PRECALC) begin	//Xa0+DXa0->Xa1,Ya0+DYa0->Ya1,Xa3+DXa3->Xa2,Ya3+DYa3->Ya2

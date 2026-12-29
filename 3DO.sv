@@ -1494,7 +1494,7 @@ module emu
 		.BRAM1_OFFS(BRAM1_OFFS),
 		.BRAM_BLOCKS(`USE_BRAM_BLOCKS_FOR_VRAM != 0),
 		.VRAM_SDRAM(1'b1),	//this core keeps the whole VRAM in SDRAM
-		.ENABLE(1'b1),	//DIAGNOSTIC: force the cel/fps overlay on so the grid C phase counters are visible (revert to status[53])
+		.ENABLE(1'b1),	//grid C capture: force the debug overlay on (OSD "Screens/cel/fps" default is off)
 		.SRC_CNT(dbg_src_cnt),
 		.INIT_CNT(dbg_init_cnt),
 		.CALC_CNT(dbg_calc_cnt),
